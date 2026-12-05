@@ -810,6 +810,42 @@ namespace Maint
 		return localID >= MIN_LOCAL_ID && localID <= MAX_LOCAL_ID;
 	}
 
+	// ================= Active effect enumeration =================================
+
+	namespace
+	{
+		// MagicTarget::GetActiveEffectList() does not work on Skyrim VR (the effects are stored differently),
+		// so collect the active effects through the game's own visitor instead.
+		class CollectActiveEffects final : public RE::MagicTarget::ForEachActiveEffectVisitor
+		{
+		public:
+			RE::BSContainer::ForEachResult Accept(RE::ActiveEffect* a_effect) override
+			{
+				if (a_effect) {
+					effects.push_back(a_effect);
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			}
+
+			std::vector<RE::ActiveEffect*> effects;
+		};
+
+		std::vector<RE::ActiveEffect*> GetActiveEffects(RE::MagicTarget* a_target)
+		{
+			CollectActiveEffects collector;
+			if (a_target) {
+				a_target->VisitEffects(collector);
+			}
+
+			static bool loggedOnce = false;
+			if (!loggedOnce) {
+				loggedOnce = true;
+				spdlog::info("GetActiveEffects: first visit found {} active effects", collector.effects.size());
+			}
+			return std::move(collector.effects);
+		}
+	}
+
 	// ================= MaintainedEffectsCache ====================================
 
 	void MaintainedEffectsCache::rebuild(RE::Actor* actor)
@@ -817,9 +853,12 @@ namespace Maint
 		cache_.clear();
 
 		static const auto& mmDebufEffect = FormsRepository::Get().SpelMagickaDebuffTemplate->effects.front();
-		const auto& effList = actor->AsMagicTarget()->GetActiveEffectList();
+		const auto effList = GetActiveEffects(actor->AsMagicTarget());
 
-		for (auto* e : *effList) {
+		for (auto* e : effList) {
+			if (!e || !e->effect) {
+				continue;
+			}
 			if (auto* asSpl = e->spell ? e->spell->As<RE::SpellItem>() : nullptr;
 				asSpl && e->effect->baseEffect != mmDebufEffect->baseEffect) {
 				const bool hasKywd = asSpl->HasKeyword(FormsRepository::Get().KywdMaintainedSpell);
@@ -840,8 +879,7 @@ namespace Maint
 	const std::unordered_map<RE::SpellItem*, std::vector<RE::ActiveEffect*>>&
 		MaintainedEffectsCache::GetFor(RE::Actor* actor)
 	{
-		const auto count = std::ranges::distance(actor->AsMagicTarget()->GetActiveEffectList()->begin(),
-			actor->AsMagicTarget()->GetActiveEffectList()->end());
+		const auto count = GetActiveEffects(actor->AsMagicTarget()).size();
 		if (static_cast<std::size_t>(count) != cache_.size()) {
 			rebuild(actor);
 		}
@@ -965,17 +1003,15 @@ namespace Maint
 		float realDuration = 0.0f;
 
 		if (auto* magicTarget = caster->AsMagicTarget()) {
-			if (auto* effects = magicTarget->GetActiveEffectList()) {
-				for (auto* aeff : *effects) {
-					if (!aeff) {
-						continue;
-					}
+			for (auto* aeff : GetActiveEffects(magicTarget)) {
+				if (!aeff) {
+					continue;
+				}
 
-					if (aeff->spell == spell &&
-						aeff->GetCasterActor().get() == caster) {
-						realDuration = std::max(aeff->duration, 1.0f);
-						break;
-					}
+				if (aeff->spell == spell &&
+					aeff->GetCasterActor().get() == caster) {
+					realDuration = std::max(aeff->duration, 1.0f);
+					break;
 				}
 			}
 		}
@@ -1219,10 +1255,10 @@ namespace Maint
 		}
 
 		// Restore debuff magnitudes from live aeffs
-		const auto& effs = player->AsMagicTarget()->GetActiveEffectList();
+		const auto effs = GetActiveEffects(player->AsMagicTarget());
 		for (const auto& [base, p] : MaintainedRegistry::Get().map()) {
 			(void)base;
-			for (auto* a : *effs) {
+			for (auto* a : effs) {
 				if (a->spell == p.debuff && a->GetCasterActor().get() == player && a->effect == p.debuff->effects.front()) {
 					spdlog::info("Restoring {} magnitude to {}", p.debuff->GetName(), std::abs(a->GetMagnitude()));
 					p.debuff->effects.front()->effectItem.magnitude = std::abs(a->GetMagnitude());
