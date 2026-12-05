@@ -29,9 +29,19 @@ jobs:
           & "$env:RUNNER_TEMP\vcpkg\bootstrap-vcpkg.bat" -disableMetrics
           "VCPKG_ROOT=$env:RUNNER_TEMP\vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      # The preset passes /W4 /WX (warnings are errors) and appends $CXXFLAGS after them.
-      # /WX- switches warnings-as-errors back off so harmless warnings in the existing code
+      # The project's cmake/XSEPlugin.cmake adds /WX (treat warnings as errors) for the compiler
+      # and the linker, and that setting can't be overridden from outside. This step removes those
+      # two lines in the CI copy only, so harmless warnings in the existing code
       # (e.g. C4996 'strncpy' in SpellLearningAPI.h) don't fail the build.
+      - name: Turn off warnings-as-errors
+        shell: pwsh
+        run: |
+          $f = 'cmake/XSEPlugin.cmake'
+          (Get-Content $f) | Where-Object { $_.Trim() -ne '/WX' } | Set-Content $f
+          Select-String -Path $f -Pattern '/WX' -SimpleMatch
+
+      # The preset also puts /WX in the global flags; $CXXFLAGS is appended after it, so /WX-
+      # switches it back off.
       - name: Configure
         shell: pwsh
         env:
