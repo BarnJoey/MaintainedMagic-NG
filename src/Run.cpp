@@ -2019,8 +2019,8 @@ namespace Maint
 			std::filesystem::path documents = userProfile;
 			free(userProfile);
 
-			// 2) Resolve game folder name
-			constexpr const char* gameFolder = "Skyrim Special Edition";
+			// 2) Resolve game folder name. If running Skyrim VR, resolve to Skyrim VR, else Skyrim Special Edition.
+			const char* gameFolder = REL::Module::IsVR() ? "Skyrim VR" : "Skyrim Special Edition";
 
 			std::filesystem::path myGames =
 				documents / "Documents" / "My Games" / gameFolder;
