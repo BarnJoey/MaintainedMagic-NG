@@ -2,9 +2,7 @@ diff --git a/src/Run.cpp b/src/Run.cpp
 index d427b6a..e1dcd53 100755
 --- a/src/Run.cpp
 +++ b/src/Run.cpp
-@@ -179,13 +179,44 @@ namespace Maint
- 	{
- 		EquipSlotVoice = RE::TESForm::LookupByID<RE::BGSEquipSlot>(0x25BEE);
+@@ -181,9 +181,40 @@ namespace Maint
  		KywdMagicCloak = RE::TESForm::LookupByID<RE::BGSKeyword>(0xB62E4);
 -		KywdMaintainedSpell = RE::TESDataHandler::GetSingleton()->LookupForm<RE::BGSKeyword>(0x801, "MaintainedMagic.esp"sv);
 -		KywdExcludeFromSystem = RE::TESDataHandler::GetSingleton()->LookupForm<RE::BGSKeyword>(0x80A, "MaintainedMagic.esp"sv);
@@ -52,21 +50,13 @@ index d427b6a..e1dcd53 100755
 +		report("FlstMaintainedSpellToggle", FlstMaintainedSpellToggle);
 +		report("SpelMindCrush", SpelMindCrush);
  	}
- 
- 	const RE::TESRace* FormsRepository::WerewolfBeastRace() const
-@@ -1144,7 +1175,8 @@ namespace Maint
- 		caster->AddSpell(debuff);
- 
+@@ -1146,3 +1177,4 @@ namespace Maint
  		MaintainedRegistry::Get().insert(baseSpell, pair);
 -		FormsRepository::Get().FlstMaintainedSpellToggle->AddForm(baseSpell);
 +		if (auto* flst = FormsRepository::Get().FlstMaintainedSpellToggle)
 +			flst->AddForm(baseSpell);
  
- 		RE::DebugNotification(std::format("Maintaining {} for {} Magicka.", baseSpell->GetName(), static_cast<uint32_t>(magCost)).c_str());
- 	}
-@@ -1153,10 +1185,16 @@ namespace Maint
- 	{
- 		spdlog::info("Purge()");
+@@ -1155,6 +1187,12 @@ namespace Maint
  		for (const auto& [_, v] : MaintainedRegistry::Get().map()) {
 -			v.infinite->SetDelete(true);
 -			v.debuff->SetDelete(true);
@@ -82,11 +72,7 @@ index d427b6a..e1dcd53 100755
  		}
 -		FormsRepository::Get().FlstMaintainedSpellToggle->ClearData();
  		MaintainedRegistry::Get().clear();
- 		Allocator::Get().Clear();
- 		UpkeepSupervisor::ClearCache();
-@@ -1174,8 +1212,10 @@ namespace Maint
- 
- 		// Repopulate toggle list
+@@ -1176,4 +1214,6 @@ namespace Maint
  		for (auto* s : player->GetActorRuntimeData().addedSpells) {
 -			if (MaintainedRegistry::Get().hasBase(s))
 -				FormsRepository::Get().FlstMaintainedSpellToggle->AddForm(s);
@@ -95,11 +81,7 @@ index d427b6a..e1dcd53 100755
 +					flst->AddForm(s);
 +			}
  		}
- 
- 		// Restore debuff magnitudes from live aeffs
-@@ -1448,9 +1488,11 @@ namespace Maint
- 				MaintainedRegistry::Get().eraseBase(base);
- 			}
+@@ -1450,5 +1490,7 @@ namespace Maint
  
 -			FormsRepository::Get().FlstMaintainedSpellToggle->ClearData();
 -			for (const auto& [spl, _] : MaintainedRegistry::Get().map())
@@ -110,4 +92,3 @@ index d427b6a..e1dcd53 100755
 +					flst->AddForm(spl);
 +			}
  			FormsRepository::Get().GlobCleanupRequested->value = 0;
- 		}
