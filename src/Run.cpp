@@ -2258,12 +2258,21 @@ namespace Maint
 	void UpdatePCHook::Install()
 	{
 		REL::Relocation<std::uintptr_t> pcVTable{ RE::VTABLE_PlayerCharacter[0] };
-		UpdatePC = pcVTable.write_vfunc(0xAD, UpdatePCMod);
+		// Actor::Update is vtable slot 0xAD on SE/AE but 0xAF on VR (see CommonLibSSE-NG Actor::Update)
+		const std::size_t updateSlot = REL::Module::IsVR() ? 0xAF : 0xAD;
+		UpdatePC = pcVTable.write_vfunc(updateSlot, UpdatePCMod);
+		spdlog::info("UpdatePCHook installed at vtable slot 0x{:X}", updateSlot);
 	}
 
 	void UpdatePCHook::UpdatePCMod(RE::PlayerCharacter* pc, float delta)
 	{
 		UpdatePC(pc, delta);
+
+		static bool loggedFirstTick = false;
+		if (!loggedFirstTick) {
+			loggedFirstTick = true;
+			spdlog::info("UpdatePCHook: first update tick received");
+		}
 
 		EffectRestorer::Update(delta);
 
