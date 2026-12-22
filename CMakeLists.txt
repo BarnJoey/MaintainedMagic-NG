@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 
 project(
 	MaintainedMagicNG
-	VERSION 1.3.4
+	VERSION 1.5.0
 	LANGUAGES CXX
 )
 
