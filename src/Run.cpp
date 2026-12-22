@@ -179,13 +179,44 @@ namespace Maint
 	{
 		EquipSlotVoice = RE::TESForm::LookupByID<RE::BGSEquipSlot>(0x25BEE);
 		KywdMagicCloak = RE::TESForm::LookupByID<RE::BGSKeyword>(0xB62E4);
-		KywdMaintainedSpell = RE::TESDataHandler::GetSingleton()->LookupForm<RE::BGSKeyword>(0x801, "MaintainedMagic.esp"sv);
-		KywdExcludeFromSystem = RE::TESDataHandler::GetSingleton()->LookupForm<RE::BGSKeyword>(0x80A, "MaintainedMagic.esp"sv);
-		SpelMagickaDebuffTemplate = RE::TESDataHandler::GetSingleton()->LookupForm<RE::SpellItem>(0x802, "MaintainedMagic.esp"sv);
-		GlobMaintainModeEnabled = RE::TESDataHandler::GetSingleton()->LookupForm<RE::TESGlobal>(0x805, "MaintainedMagic.esp"sv);
-		GlobCleanupRequested = RE::TESDataHandler::GetSingleton()->LookupForm<RE::TESGlobal>(0x80F, "MaintainedMagic.esp"sv);
-		FlstMaintainedSpellToggle = RE::TESDataHandler::GetSingleton()->LookupForm<RE::BGSListForm>(0x80B, "MaintainedMagic.esp"sv);
-		SpelMindCrush = RE::TESDataHandler::GetSingleton()->LookupForm<RE::SpellItem>(0x80D, "MaintainedMagic.esp"sv);
+
+		auto* dataHandler = RE::TESDataHandler::GetSingleton();
+		if (!dataHandler) {
+			spdlog::error("FormsRepository: TESDataHandler is NULL - no forms can be looked up");
+			return;
+		}
+
+		const auto* modFile = dataHandler->LookupModByName("MaintainedMagic.esp"sv);
+		if (modFile) {
+			spdlog::info("FormsRepository: MaintainedMagic.esp FOUND in the load order");
+		} else {
+			spdlog::error("FormsRepository: MaintainedMagic.esp NOT FOUND in the load order");
+		}
+
+		KywdMaintainedSpell = dataHandler->LookupForm<RE::BGSKeyword>(0x801, "MaintainedMagic.esp"sv);
+		KywdExcludeFromSystem = dataHandler->LookupForm<RE::BGSKeyword>(0x80A, "MaintainedMagic.esp"sv);
+		SpelMagickaDebuffTemplate = dataHandler->LookupForm<RE::SpellItem>(0x802, "MaintainedMagic.esp"sv);
+		GlobMaintainModeEnabled = dataHandler->LookupForm<RE::TESGlobal>(0x805, "MaintainedMagic.esp"sv);
+		GlobCleanupRequested = dataHandler->LookupForm<RE::TESGlobal>(0x80F, "MaintainedMagic.esp"sv);
+		FlstMaintainedSpellToggle = dataHandler->LookupForm<RE::BGSListForm>(0x80B, "MaintainedMagic.esp"sv);
+		SpelMindCrush = dataHandler->LookupForm<RE::SpellItem>(0x80D, "MaintainedMagic.esp"sv);
+
+		const auto report = [](const char* name, const void* ptr) {
+			if (ptr) {
+				spdlog::info("FormsRepository: {} OK", name);
+			} else {
+				spdlog::error("FormsRepository: {} lookup returned NULL", name);
+			}
+		};
+		report("EquipSlotVoice", EquipSlotVoice);
+		report("KywdMagicCloak", KywdMagicCloak);
+		report("KywdMaintainedSpell", KywdMaintainedSpell);
+		report("KywdExcludeFromSystem", KywdExcludeFromSystem);
+		report("SpelMagickaDebuffTemplate", SpelMagickaDebuffTemplate);
+		report("GlobMaintainModeEnabled", GlobMaintainModeEnabled);
+		report("GlobCleanupRequested", GlobCleanupRequested);
+		report("FlstMaintainedSpellToggle", FlstMaintainedSpellToggle);
+		report("SpelMindCrush", SpelMindCrush);
 	}
 
 	const RE::TESRace* FormsRepository::WerewolfBeastRace() const
@@ -779,6 +810,42 @@ namespace Maint
 		return localID >= MIN_LOCAL_ID && localID <= MAX_LOCAL_ID;
 	}
 
+	// ================= Active effect enumeration =================================
+
+	namespace
+	{
+		// MagicTarget::GetActiveEffectList() does not work on Skyrim VR (the effects are stored differently),
+		// so collect the active effects through the game's own visitor instead.
+		class CollectActiveEffects final : public RE::MagicTarget::ForEachActiveEffectVisitor
+		{
+		public:
+			RE::BSContainer::ForEachResult Accept(RE::ActiveEffect* a_effect) override
+			{
+				if (a_effect) {
+					effects.push_back(a_effect);
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			}
+
+			std::vector<RE::ActiveEffect*> effects;
+		};
+
+		std::vector<RE::ActiveEffect*> GetActiveEffects(RE::MagicTarget* a_target)
+		{
+			CollectActiveEffects collector;
+			if (a_target) {
+				a_target->VisitEffects(collector);
+			}
+
+			static bool loggedOnce = false;
+			if (!loggedOnce) {
+				loggedOnce = true;
+				spdlog::info("GetActiveEffects: first visit found {} active effects", collector.effects.size());
+			}
+			return std::move(collector.effects);
+		}
+	}
+
 	// ================= MaintainedEffectsCache ====================================
 
 	void MaintainedEffectsCache::rebuild(RE::Actor* actor)
@@ -786,9 +853,12 @@ namespace Maint
 		cache_.clear();
 
 		static const auto& mmDebufEffect = FormsRepository::Get().SpelMagickaDebuffTemplate->effects.front();
-		const auto& effList = actor->AsMagicTarget()->GetActiveEffectList();
+		const auto effList = GetActiveEffects(actor->AsMagicTarget());
 
-		for (auto* e : *effList) {
+		for (auto* e : effList) {
+			if (!e || !e->effect) {
+				continue;
+			}
 			if (auto* asSpl = e->spell ? e->spell->As<RE::SpellItem>() : nullptr;
 				asSpl && e->effect->baseEffect != mmDebufEffect->baseEffect) {
 				const bool hasKywd = asSpl->HasKeyword(FormsRepository::Get().KywdMaintainedSpell);
@@ -809,8 +879,7 @@ namespace Maint
 	const std::unordered_map<RE::SpellItem*, std::vector<RE::ActiveEffect*>>&
 		MaintainedEffectsCache::GetFor(RE::Actor* actor)
 	{
-		const auto count = std::ranges::distance(actor->AsMagicTarget()->GetActiveEffectList()->begin(),
-			actor->AsMagicTarget()->GetActiveEffectList()->end());
+		const auto count = GetActiveEffects(actor->AsMagicTarget()).size();
 		if (static_cast<std::size_t>(count) != cache_.size()) {
 			rebuild(actor);
 		}
@@ -934,17 +1003,15 @@ namespace Maint
 		float realDuration = 0.0f;
 
 		if (auto* magicTarget = caster->AsMagicTarget()) {
-			if (auto* effects = magicTarget->GetActiveEffectList()) {
-				for (auto* aeff : *effects) {
-					if (!aeff) {
-						continue;
-					}
+			for (auto* aeff : GetActiveEffects(magicTarget)) {
+				if (!aeff) {
+					continue;
+				}
 
-					if (aeff->spell == spell &&
-						aeff->GetCasterActor().get() == caster) {
-						realDuration = std::max(aeff->duration, 1.0f);
-						break;
-					}
+				if (aeff->spell == spell &&
+					aeff->GetCasterActor().get() == caster) {
+					realDuration = std::max(aeff->duration, 1.0f);
+					break;
 				}
 			}
 		}
@@ -1144,7 +1211,8 @@ namespace Maint
 		caster->AddSpell(debuff);
 
 		MaintainedRegistry::Get().insert(baseSpell, pair);
-		FormsRepository::Get().FlstMaintainedSpellToggle->AddForm(baseSpell);
+		if (auto* flst = FormsRepository::Get().FlstMaintainedSpellToggle)
+			flst->AddForm(baseSpell);
 
 		RE::DebugNotification(std::format("Maintaining {} for {} Magicka.", baseSpell->GetName(), static_cast<uint32_t>(magCost)).c_str());
 	}
@@ -1153,10 +1221,16 @@ namespace Maint
 	{
 		spdlog::info("Purge()");
 		for (const auto& [_, v] : MaintainedRegistry::Get().map()) {
-			v.infinite->SetDelete(true);
-			v.debuff->SetDelete(true);
+			if (v.infinite)
+				v.infinite->SetDelete(true);
+			if (v.debuff)
+				v.debuff->SetDelete(true);
 		}
-		FormsRepository::Get().FlstMaintainedSpellToggle->ClearData();
+		if (auto* flst = FormsRepository::Get().FlstMaintainedSpellToggle) {
+			flst->ClearData();
+		} else {
+			spdlog::error("\tFlstMaintainedSpellToggle is NULL - skipping ClearData()");
+		}
 		MaintainedRegistry::Get().clear();
 		Allocator::Get().Clear();
 		UpkeepSupervisor::ClearCache();
@@ -1174,15 +1248,17 @@ namespace Maint
 
 		// Repopulate toggle list
 		for (auto* s : player->GetActorRuntimeData().addedSpells) {
-			if (MaintainedRegistry::Get().hasBase(s))
-				FormsRepository::Get().FlstMaintainedSpellToggle->AddForm(s);
+			if (MaintainedRegistry::Get().hasBase(s)) {
+				if (auto* flst = FormsRepository::Get().FlstMaintainedSpellToggle)
+					flst->AddForm(s);
+			}
 		}
 
 		// Restore debuff magnitudes from live aeffs
-		const auto& effs = player->AsMagicTarget()->GetActiveEffectList();
+		const auto effs = GetActiveEffects(player->AsMagicTarget());
 		for (const auto& [base, p] : MaintainedRegistry::Get().map()) {
 			(void)base;
-			for (auto* a : *effs) {
+			for (auto* a : effs) {
 				if (a->spell == p.debuff && a->GetCasterActor().get() == player && a->effect == p.debuff->effects.front()) {
 					spdlog::info("Restoring {} magnitude to {}", p.debuff->GetName(), std::abs(a->GetMagnitude()));
 					p.debuff->effects.front()->effectItem.magnitude = std::abs(a->GetMagnitude());
@@ -1448,9 +1524,11 @@ namespace Maint
 				MaintainedRegistry::Get().eraseBase(base);
 			}
 
-			FormsRepository::Get().FlstMaintainedSpellToggle->ClearData();
-			for (const auto& [spl, _] : MaintainedRegistry::Get().map())
-				FormsRepository::Get().FlstMaintainedSpellToggle->AddForm(spl);
+			if (auto* flst = FormsRepository::Get().FlstMaintainedSpellToggle) {
+				flst->ClearData();
+				for (const auto& [spl, _] : MaintainedRegistry::Get().map())
+					flst->AddForm(spl);
+			}
 			FormsRepository::Get().GlobCleanupRequested->value = 0;
 		}
 
@@ -1977,8 +2055,8 @@ namespace Maint
 			std::filesystem::path documents = userProfile;
 			free(userProfile);
 
-			// 2) Resolve game folder name
-			constexpr const char* gameFolder = "Skyrim Special Edition";
+			// 2) Resolve game folder name. If running Skyrim VR, resolve to Skyrim VR, else Skyrim Special Edition.
+			const char* gameFolder = REL::Module::IsVR() ? "Skyrim VR" : "Skyrim Special Edition";
 
 			std::filesystem::path myGames =
 				documents / "Documents" / "My Games" / gameFolder;
@@ -2216,12 +2294,21 @@ namespace Maint
 	void UpdatePCHook::Install()
 	{
 		REL::Relocation<std::uintptr_t> pcVTable{ RE::VTABLE_PlayerCharacter[0] };
-		UpdatePC = pcVTable.write_vfunc(0xAD, UpdatePCMod);
+		// Actor::Update is vtable slot 0xAD on SE/AE but 0xAF on VR (see CommonLibSSE-NG Actor::Update)
+		const std::size_t updateSlot = REL::Module::IsVR() ? 0xAF : 0xAD;
+		UpdatePC = pcVTable.write_vfunc(updateSlot, UpdatePCMod);
+		spdlog::info("UpdatePCHook installed at vtable slot 0x{:X}", updateSlot);
 	}
 
 	void UpdatePCHook::UpdatePCMod(RE::PlayerCharacter* pc, float delta)
 	{
 		UpdatePC(pc, delta);
+
+		static bool loggedFirstTick = false;
+		if (!loggedFirstTick) {
+			loggedFirstTick = true;
+			spdlog::info("UpdatePCHook: first update tick received");
+		}
 
 		EffectRestorer::Update(delta);
 

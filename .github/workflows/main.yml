@@ -1,0 +1,62 @@
+name: Build VR plugin
+
+# Save this file in your copy of the repo as .github/workflows/main.yml
+# (or any name). Run it from the Actions tab ("Run workflow"), or it runs on every push to main.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      # Cache vcpkg's built packages so later runs skip the ~8 minute CommonLibSSE-NG build.
+      - name: Cache vcpkg binaries
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\vcpkg\archives
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}
+
+      # A full vcpkg clone is needed because vcpkg.json pins a builtin-baseline commit.
+      - name: Get vcpkg
+        shell: pwsh
+        run: |
+          git clone https://github.com/microsoft/vcpkg.git "$env:RUNNER_TEMP\vcpkg"
+          & "$env:RUNNER_TEMP\vcpkg\bootstrap-vcpkg.bat" -disableMetrics
+          "VCPKG_ROOT=$env:RUNNER_TEMP\vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      # The project's cmake/XSEPlugin.cmake adds /WX (treat warnings as errors) for the compiler
+      # and the linker, and that setting can't be overridden from outside. This step removes those
+      # two lines in the CI copy only, so harmless warnings in the existing code
+      # (e.g. C4996 'strncpy' in SpellLearningAPI.h) don't fail the build.
+      - name: Turn off warnings-as-errors
+        shell: pwsh
+        run: |
+          $f = 'cmake/XSEPlugin.cmake'
+          (Get-Content $f) | Where-Object { $_.Trim() -ne '/WX' } | Set-Content $f
+          Select-String -Path $f -Pattern '/WX' -SimpleMatch
+
+      # The preset also puts /WX in the global flags; $CXXFLAGS is appended after it, so /WX-
+      # switches it back off.
+      - name: Configure
+        shell: pwsh
+        env:
+          CXXFLAGS: /WX-
+        run: cmake -S . --preset=VR
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build --config Release
+
+      - name: Upload the DLL
+        uses: actions/upload-artifact@v4
+        with:
+          name: MaintainedMagicNG-VR
+          path: |
+            build/Release/*.dll
+            build/Release/*.pdb
+          if-no-files-found: error
